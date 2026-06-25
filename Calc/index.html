@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MeterCalc - Electricity Billing</title>
+
+  <style>
+    * { box-sizing: border-box; }
+    body { 
+      font-family: 'Segoe UI', Arial, sans-serif; 
+      margin: 0; 
+      padding: 15px; 
+      background: linear-gradient(135deg, #f0f4f8, #e0e7f5); 
+    }
+    .container { 
+      max-width: 1150px; 
+      margin: 0 auto; 
+      background: white; 
+      padding: 25px; 
+      border-radius: 16px; 
+      box-shadow: 0 6px 25px rgba(0,0,0,0.12); 
+    }
+    h1 { color: #1e3a8a; text-align: center; margin-bottom: 8px; }
+    p { text-align: center; color: #444; margin-bottom: 20px; }
+
+    .table-wrapper { overflow-x: auto; margin: 20px 0; }
+    table { width: 100%; min-width: 1000px; border-collapse: collapse; }
+    th, td { border: 1px solid #ddd; padding: 12px 10px; text-align: right; }
+    th { background: #1e40af; color: white; }
+    input { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 6px; }
+    .business-name { cursor: pointer; text-align: left; }
+
+    .buttons { 
+      display: flex; 
+      flex-wrap: wrap; 
+      gap: 10px; 
+      justify-content: center; 
+      margin: 25px 0; 
+    }
+    button { 
+      padding: 12px 22px; 
+      font-size: 15px; 
+      border: none; 
+      border-radius: 10px; 
+      cursor: pointer; 
+      min-width: 170px;
+    }
+    .btn-primary { background: #1e40af; color: white; }
+    .btn-success { background: #166534; color: white; }
+    .btn-gray { background: #4b5563; color: white; }
+    .btn-danger { background: #b91c1c; color: white; }
+
+    .summary { margin-top: 25px; padding: 20px; background: #f0f9ff; border-radius: 12px; line-height: 1.7; }
+    .status { text-align: center; margin: 15px 0; font-weight: bold; }
+
+    .history { margin-top: 30px; }
+    .history-list { max-height: 400px; overflow-y: auto; }
+    .history-item {
+      padding: 12px;
+      border: 1px solid #ddd;
+      margin-bottom: 8px;
+      border-radius: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>⚡ MeterCalc - Electricity Billing</h1>
+    <p><strong>Enter Current Cumulative Readings Only</strong></p>
+
+    <div class="table-wrapper">
+      <table id="billingTable">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Business</th>
+            <th>Previous Reading</th>
+            <th>Current Reading</th>
+            <th>Units Used</th>
+            <th>Meter Eq (×250)</th>
+            <th>Payable (Before Loss)</th>
+          </tr>
+        </thead>
+        <tbody id="tableBody"></tbody>
+      </table>
+    </div>
+
+    <div class="buttons">
+      <button class="btn-primary" onclick="calculate()">🔄 Recalculate</button>
+      <button class="btn-success" onclick="saveAsPrevious()">💾 Save as Previous</button>
+      <button class="btn-gray" onclick="showHistory()">📜 History</button>
+      <button onclick="addNewBusiness()">➕ Add New Business</button>
+      <button onclick="window.print()">🖨️ Print</button>
+      <button class="btn-danger" onclick="resetAll()">Reset</button>
+    </div>
+
+    <div id="summary" class="summary"></div>
+    <div id="status" class="status"></div>
+  </div>
+
+  <script>
+    const API_URL = "http://127.0.0.1:8000";
+    let history = JSON.parse(localStorage.getItem('metercalc_history')) || [];
+    let currentData = null;
+
+    let businesses = JSON.parse(localStorage.getItem('metercalc_businesses')) || [
+      { id: 1, name: "Haven ₦ Flues" },
+      { id: 2, name: "Alhaja KMS" },
+      { id: 3, name: "Cream" },
+      { id: 4, name: "Beebg" },
+      { id: 5, name: "Fundamental" }
+    ];
+
+    async function calculate() {
+      document.getElementById("status").innerHTML = "Calculating...";
+      const readings = {};
+      businesses.forEach(biz => {
+        const input = document.getElementById(`curr${biz.id}`);
+        readings[biz.id] = parseFloat(input ? input.value : 0) || 0;
+      });
+
+      try {
+        const response = await fetch(`${API_URL}/calculate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ readings })
+        });
+        const data = await response.json();
+        currentData = data;
+        renderTable(data);
+        renderSummary(data.summary);
+        document.getElementById("status").innerHTML = "✅ Updated";
+      } catch (e) {
+        document.getElementById("status").innerHTML = "❌ Backend not connected";
+      }
+    }
+
+    function renderTable(data) {
+      const tbody = document.getElementById('tableBody');
+      tbody.innerHTML = '';
+      data.businesses.forEach((biz, index) => {
+        const row = document.createElement('tr');
+        row.innerHTML = `
+          <td>${biz.id}</td>
+          <td style="text-align:left" class="business-name" onclick="editBusinessName(${index})">${biz.business}</td>
+          <td>${biz.previous}</td>
+          <td><input type="number" id="curr${biz.id}" value="${biz.current}" step="0.01" onchange="calculate()"></td>
+          <td>${biz.units_used}</td>
+          <td>${biz.meter_equivalent}</td>
+          <td>${biz.payable_before_loss}</td>
+        `;
+        tbody.appendChild(row);
+      });
+    }
+
+    function editBusinessName(index) {
+      const newName = prompt("Edit business name:", businesses[index].name);
+      if (newName && newName.trim() !== "") {
+        businesses[index].name = newName.trim();
+        localStorage.setItem('metercalc_businesses', JSON.stringify(businesses));
+        calculate(); // Refresh table
+      }
+    }
+
+    function addNewBusiness() {
+      const name = prompt("Enter new business name:");
+      if (!name || !name.trim()) return;
+
+      const newId = Math.max(...businesses.map(b => b.id)) + 1;
+      businesses.push({ id: newId, name: name.trim() });
+      localStorage.setItem('metercalc_businesses', JSON.stringify(businesses));
+      calculate();
+    }
+
+    function renderSummary(summary) {
+      document.getElementById('summary').innerHTML = `
+        <h2>📊 Summary</h2>
+        <p><strong>Total Units Used:</strong> ${summary.total_units_used} kWh</p>
+        <p><strong>Total Meter Equivalent:</strong> ₦${summary.total_meter_equivalent}</p>
+        <p><strong>Line Loss (Shared by 5):</strong> ${summary.line_loss_units} kWh (${summary.line_loss_per_business} per business)</p>
+        <h2 style="color:#166534;">Grand Total Payable: ₦${summary.grand_total_payable}</h2>
+      `;
+    }
+
+    async function saveAsPrevious() {
+      if (!confirm("Save current readings as next month's Previous Readings?")) return;
+      
+      const readings = {};
+      businesses.forEach(biz => {
+        const input = document.getElementById(`curr${biz.id}`);
+        readings[biz.id] = parseFloat(input ? input.value : 0) || 0;
+      });
+
+      try {
+        await fetch(`${API_URL}/update-previous`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ readings })
+        });
+      } catch (e) {}
+
+      const monthName = new Date().toLocaleString('default', { month: 'long', year: 'numeric' });
+      const record = {
+        id: Date.now(),
+        month: monthName,
+        date: new Date().toISOString(),
+        data: currentData
+      };
+      history.unshift(record);
+      localStorage.setItem('metercalc_history', JSON.stringify(history));
+      
+      alert("✅ Saved successfully!");
+    }
+
+    function showHistory() {
+      const list = document.getElementById('historyList');
+      list.innerHTML = history.length === 0 ? '<p>No history yet.</p>' : '';
+      history.forEach((record, index) => {
+        const div = document.createElement('div');
+        div.className = 'history-item';
+        div.innerHTML = `
+          <div>
+            <strong>${record.month}</strong><br>
+            <small>${new Date(record.date).toLocaleDateString()}</small>
+          </div>
+          <div>
+            <button onclick="loadHistory(${index})">Load</button>
+            <button onclick="deleteHistory(${index})" style="background:#b91c1c;color:white;">Delete</button>
+          </div>
+        `;
+        list.appendChild(div);
+      });
+      document.getElementById('historySection').style.display = 'block';
+    }
+
+    function hideHistory() {
+      document.getElementById('historySection').style.display = 'none';
+    }
+
+    function loadHistory(index) {
+      const record = history[index];
+      if (!record) return;
+      renderTable(record.data);
+      renderSummary(record.data.summary);
+      hideHistory();
+    }
+
+    function deleteHistory(index) {
+      if (confirm("Delete this record?")) {
+        history.splice(index, 1);
+        localStorage.setItem('metercalc_history', JSON.stringify(history));
+        showHistory();
+      }
+    }
+
+    function resetAll() {
+      if (confirm("Reset all current readings?")) location.reload();
+    }
+
+    window.onload = calculate;
+  </script>
+</body>
+</html>
